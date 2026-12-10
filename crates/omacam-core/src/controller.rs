@@ -999,10 +999,13 @@ impl Controller {
         // A still mode no bigger than the preview's gains nothing from a
         // stop and a start: take the next preview frame.
         let same_mode = l.still.is_none() || l.still == l.preview;
-        let mode = if same_mode {
-            capture::Mode::Quick
-        } else {
-            self.opts.capture_mode
+        let mode = match self.opts.capture_mode {
+            _ if same_mode => capture::Mode::Quick,
+            capture::Mode::Burst(spec) => capture::Mode::Burst(capture::BurstSpec {
+                max_gain: l.caps.gain.map(|(_, hi)| hi),
+                ..spec
+            }),
+            mode => mode,
         };
         let meta = self.last_meta.as_ref().map(|(_, m)| m);
         let step = self.capture.begin(mode, autofocus, meta, now);
