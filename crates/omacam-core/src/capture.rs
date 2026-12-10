@@ -76,6 +76,9 @@ pub struct BurstSpec {
     /// The longest exposure time per frame (hand shake); gain makes up the
     /// rest.
     pub max_exposure_us: i32,
+    /// The camera's highest analog gain, when known: past it the shutter
+    /// grows back instead, as the camera can't take more gain.
+    pub max_gain: Option<f32>,
 }
 
 impl BurstSpec {
@@ -84,12 +87,14 @@ impl BurstSpec {
         frames: 12,
         under_stops: 0.0,
         max_exposure_us: 66_000,
+        max_gain: None,
     };
     /// HDR: fewer frames, 1.5 stops under so the highlights don't clip.
     pub const HDR: BurstSpec = BurstSpec {
         frames: 8,
         under_stops: 1.5,
         max_exposure_us: 33_000,
+        max_gain: None,
     };
 
     /// The burst's exposure time and analog gain, from the settled ones.
@@ -99,6 +104,14 @@ impl BurstSpec {
         if t > self.max_exposure_us as f64 {
             g *= t / self.max_exposure_us as f64;
             t = self.max_exposure_us as f64;
+        }
+        // A gain the camera can't take would be clamped, and the burst
+        // would wait for it in vain: lengthen the shutter instead.
+        if let Some(max) = self.max_gain.map(f64::from).filter(|m| *m >= 1.0) {
+            if g > max {
+                t *= g / max;
+                g = max;
+            }
         }
         (t.round().max(1.0) as i32, g as f32)
     }
@@ -797,11 +810,25 @@ mod tests {
     }
 
     #[test]
+    fn a_burst_keeps_its_gain_within_the_camera() {
+        let night = BurstSpec {
+            max_gain: Some(16.0),
+            ..BurstSpec::NIGHT
+        };
+        // A dark room at the AGC's limit: 80 ms at the highest gain. The
+        // shutter cap would ask for gain 19.4; the camera stops at 16.
+        assert_eq!(night.exposure(80_000, 16.0), (80_000, 16.0));
+        // Below the camera's limit nothing changes.
+        assert_eq!(night.exposure(100_000, 8.0), BurstSpec::NIGHT.exposure(100_000, 8.0));
+    }
+
+    #[test]
     fn a_burst_locks_its_exposure_then_keeps_its_frames() {
         let spec = BurstSpec {
             frames: 3,
             under_stops: 1.0,
             max_exposure_us: 66_000,
+            max_gain: None,
         };
         let t0 = Instant::now();
         let ms = |n: u64| t0 + Duration::from_millis(n);

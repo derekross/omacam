@@ -148,6 +148,7 @@ fn a_night_burst_holds_one_exposure_and_the_preview_returns() {
         frames: 4,
         under_stops: 0.0,
         max_exposure_us: 66_000,
+        max_gain: None,
     };
     // The phone's exposure loop ignores a stream's start controls: the
     // preview must get its automatic exposure back by request.
