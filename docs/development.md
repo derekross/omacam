@@ -19,6 +19,27 @@ pacman package.
 Without libcamera (a laptop), `cargo build` builds the app without the real
 backend, and `omacam --fake` runs it on synthetic frames.
 
+## Optional libyuv recording experiment
+
+For a native build with GStreamer video headers and a recent libyuv:
+
+```
+cargo build --release --locked -p omacam --features libcamera,libyuv
+cargo test --locked -p omacam-record --features libyuv
+```
+
+The libyuv headers and library must provide `ARGBToI420Matrix`,
+`kArgbH709Constants` and `kAbgrH709Constants`. The resulting binary needs
+libyuv at runtime. The package and cross-build keep the feature off.
+
+For x264 this replaces the separate RGB crop and conversion elements with
+an in-process filter. It reads the requested window of BGRx, RGBx, RGB or
+BGR frames, converts to limited-range BT.709 I420 and scales to the output
+size. Input and output dimensions must be in the range 2–8192 pixels.
+Scaling and chroma rounding may differ from the standard GStreamer path.
+Compare decoded video, frame timestamps and CPU use on the target before
+enabling it. Other codecs keep the standard path.
+
 ## Cross-compile for the phone
 
 Building Rust under qemu is slow, so `bin/cross` cross-compiles on an x86_64

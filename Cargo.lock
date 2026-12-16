@@ -1061,8 +1061,10 @@ dependencies = [
 name = "omacam-record"
 version = "0.3.3"
 dependencies = [
+ "cc",
  "gstreamer",
  "gstreamer-app",
+ "pkg-config",
  "thiserror 2.0.21",
  "tracing",
 ]

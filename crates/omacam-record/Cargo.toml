@@ -14,3 +14,10 @@ gstreamer = "0.25"
 gstreamer-app = "0.25"
 thiserror.workspace = true
 tracing.workspace = true
+
+[features]
+libyuv = ["dep:cc", "dep:pkg-config"]
+
+[build-dependencies]
+cc = { version = "1", optional = true }
+pkg-config = { version = "0.3", optional = true }
