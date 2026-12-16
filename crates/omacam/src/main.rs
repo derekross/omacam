@@ -2,6 +2,7 @@
 
 mod app;
 mod exif;
+mod fill;
 mod journal;
 mod location;
 mod photo;
@@ -253,6 +254,13 @@ fn init_logging() {
 }
 
 fn main() -> gtk::glib::ExitCode {
+    if std::env::args_os().skip(1).eq([fill::HELPER]) {
+        return if fill::run_helper().is_ok() {
+            gtk::glib::ExitCode::SUCCESS
+        } else {
+            gtk::glib::ExitCode::FAILURE
+        };
+    }
     init_logging();
     let cli = Cli::parse();
     if let Some(text) = &cli.script {

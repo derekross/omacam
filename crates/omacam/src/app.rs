@@ -206,6 +206,9 @@ struct App {
     setting_fps: Cell<bool>,
     /// Photo: HDR bursts on or off.
     hdr_toggle: gtk::ToggleButton,
+    fill_toggle: gtk::ToggleButton,
+    has_fill: bool,
+    filling: Cell<bool>,
     setting_hdr: Cell<bool>,
     /// "Hold still" while a burst is taken, then "Merging" until it's saved.
     burst_chip: gtk::Box,
@@ -576,7 +579,14 @@ fn build(gtk_app: &adw::Application, cli: Cli) {
     fps_toggle.set_margin_end(64);
     fps_toggle.set_visible(false);
     overlay.add_overlay(&fps_toggle);
-    // Photo: HDR, in the same place (the two never show together).
+    // On Komodo, offer the rear torch for a single ordinary photo.
+    let has_fill = !cli.fake && crate::fill::available();
+    let fill_toggle = gtk::ToggleButton::with_label("Light");
+    fill_toggle.add_css_class("fps-toggle");
+    fill_toggle.set_tooltip_text(Some("Briefly light the next rear photo with the torch"));
+    fill_toggle.set_visible(false);
+    top.append(&fill_toggle);
+    // Photo: HDR, in the same place as FPS (the two never show together).
     let hdr_toggle = gtk::ToggleButton::with_label("HDR");
     hdr_toggle.add_css_class("fps-toggle");
     hdr_toggle.set_tooltip_text(Some("Merge a burst to keep highlights and shadows"));
@@ -703,6 +713,9 @@ fn build(gtk_app: &adw::Application, cli: Cli) {
         fps_toggle: fps_toggle.clone(),
         setting_fps: Cell::new(false),
         hdr_toggle: hdr_toggle.clone(),
+        fill_toggle,
+        has_fill,
+        filling: Cell::new(false),
         setting_hdr: Cell::new(false),
         burst_chip,
         burst_label,
@@ -791,6 +804,7 @@ fn build(gtk_app: &adw::Application, cli: Cli) {
         app.low_light_chip.upcast_ref(),
         app.fps_toggle.upcast_ref(),
         app.hdr_toggle.upcast_ref(),
+        app.fill_toggle.upcast_ref(),
         app.burst_chip.upcast_ref(),
         app.zoom_indicator.upcast_ref(),
         app.status_box.upcast_ref(),
@@ -1640,6 +1654,16 @@ impl App {
             !video_mode && !self.mode_night.is_active() && !self.pro_toggle.is_active(),
         );
         let hdr = self.settings.borrow().hdr;
+        let fill = self.has_fill
+            && !hdr
+            && !video_mode
+            && !self.mode_night.is_active()
+            && !self.pro_toggle.is_active()
+            && view.facing == omacam_core::lens::Facing::Back;
+        self.fill_toggle.set_visible(fill);
+        if !fill {
+            self.fill_toggle.set_active(false);
+        }
         if self.hdr_toggle.is_active() != hdr {
             self.setting_hdr.set(true);
             self.hdr_toggle.set_active(hdr);
@@ -2451,7 +2475,52 @@ impl App {
         self.finish_recording(false);
     }
 
+    fn fill_target(&self) -> Option<Role> {
+        let view = self.controller.borrow().as_ref()?.view();
+        if self.has_fill
+            && self.window.is_active()
+            && !view.capturing
+            && !view.switching
+            && view.mode == omacam_core::controller::Mode::Photo
+            && view.facing == omacam_core::lens::Facing::Back
+            && !self.pro_toggle.is_active()
+            && !matches!(self.capture_mode(), capture::Mode::Burst(_))
+        {
+            view.lens_role
+        } else {
+            None
+        }
+    }
+
     fn take_photo(self: &Rc<Self>) {
+        if self.filling.get() {
+            return;
+        }
+        if self.fill_toggle.is_active() {
+            self.fill_toggle.set_active(false);
+            let Some(role) = self.fill_target() else {
+                self.error("Wait for a rear camera to be ready");
+                return;
+            };
+            self.filling.set(true);
+            let weak = Rc::downgrade(self);
+            glib::spawn_future_local(async move {
+                let ready = crate::fill::start().await;
+                if let Some(app) = weak.upgrade() {
+                    app.filling.set(false);
+                    if ready && app.fill_target() == Some(role) {
+                        app.capture_now();
+                    } else {
+                        app.error("Light unavailable or camera changed. Photo canceled.");
+                    }
+                }
+            });
+            return;
+        }
+        self.capture_now();
+    }
+
+    fn capture_now(self: &Rc<Self>) {
         if let Some(out) = self.with_controller(|c| c.shutter(Instant::now())) {
             self.apply(out);
         }
