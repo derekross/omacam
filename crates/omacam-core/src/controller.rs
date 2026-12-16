@@ -996,10 +996,11 @@ impl Controller {
         };
         let l = self.table.get(lens);
         let autofocus = l.autofocus;
-        // A still mode no bigger than the preview's gains nothing from a
-        // stop and a start: take the next preview frame.
+        // Only a single still can reuse the preview. HDR and Night need
+        // the burst exposure lock and multiple frames even when libcamera
+        // chooses both sizes, or the two modes are the same size.
         let same_mode = l.still.is_none() || l.still == l.preview;
-        let mode = if same_mode {
+        let mode = if same_mode && self.opts.capture_mode == capture::Mode::Full {
             capture::Mode::Quick
         } else {
             self.opts.capture_mode
@@ -1527,6 +1528,52 @@ mirror = true
             other => panic!("{other:?}"),
         }
         assert!(!c.view().capturing);
+    }
+
+    #[test]
+    fn bursts_survive_default_and_matching_stream_sizes() {
+        for sizes in ["", "preview = [640, 480]\nstill = [640, 480]"] {
+            let table = TableSpec::parse(&format!(
+                "[[lens]]\nrole = \"main\"\nid = \"main\"\nzoom = 1.0\n{sizes}\n"
+            ))
+            .unwrap();
+            for burst in [capture::BurstSpec::HDR, capture::BurstSpec::NIGHT] {
+                let mut c = Controller::new(&table, &cameras(), Options::default());
+                c.set_capture_mode(capture::Mode::Burst(burst));
+                let mut now = Instant::now();
+                open(&mut c, now);
+                let (g, _, purpose) = start_of(&c.shutter(now));
+                assert_eq!(purpose, Purpose::Still);
+                c.on_event(started(g, "main"), now);
+
+                // Let exposure settle, then echo the lock requested by the controller.
+                let mut exposure = 10_000;
+                let mut kept = 0;
+                for _ in 0..40 {
+                    now += Duration::from_millis(200);
+                    let out = c.on_event(frame(g, "main", exposure), now);
+                    for item in &out {
+                        match item {
+                            Output::Backend(Command::SetControls { controls, .. }) => {
+                                exposure = controls.exposure_us.unwrap();
+                            }
+                            Output::BurstFrame(_) => kept += 1,
+                            Output::Picture(_) | Output::Error(_) => panic!("{item:?}"),
+                            _ => {}
+                        }
+                    }
+                    if out.iter().any(|o| matches!(o, Output::BurstDone)) {
+                        let (preview, _, purpose) = start_of(&out);
+                        assert_eq!(purpose, Purpose::Preview);
+                        c.on_event(started(preview, "main"), now);
+                        c.on_event(frame(preview, "main", 10_000), now);
+                        break;
+                    }
+                }
+                assert_eq!(kept, burst.frames);
+                assert!(!c.view().capturing);
+            }
+        }
     }
 
     #[test]
