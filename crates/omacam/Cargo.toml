@@ -13,6 +13,7 @@ workspace = true
 default = []
 # The real cameras. Needs libcamera at build time (see docs/development.md).
 libcamera = ["dep:omacam-libcamera"]
+libyuv = ["omacam-record/libyuv"]
 
 [dependencies]
 omacam-core.workspace = true

@@ -11,6 +11,10 @@
 //!   -> opusenc -> muxer
 //! ```
 //!
+//! With the optional libyuv feature, x264 recordings read just the crop
+//! from the packed frame and convert it directly to I420 before resizing.
+//! The recorder still applies the same stabilization and camera switch logic.
+//!
 //! The gs201's hardware codec (MFC) has no mainline driver, so encoding is
 //! on the CPU: H.264 by x264 (gst-plugins-ugly) or OpenH264 (-bad) in MP4,
 //! else VP8 (libvpx, -good) in WebM. Audio is Opus (CAMERA-APP-PLAN Q11),
@@ -133,6 +137,29 @@ impl Codec {
 
 fn have(element: &str) -> bool {
     gst::ElementFactory::find(element).is_some()
+}
+
+/// Keep conversion on the streaming thread behind the first leaky queue.
+fn use_libyuv(codec: Codec) -> bool {
+    if codec != Codec::X264 {
+        return false;
+    }
+    #[cfg(feature = "libyuv")]
+    {
+        unsafe extern "C" {
+            fn omacam_register_yuv() -> std::ffi::c_int;
+        }
+        static REGISTERED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *REGISTERED.get_or_init(|| {
+            // SAFETY: GStreamer is initialized, this runs once, and the
+            // in-process filter takes no arguments or borrowed pointers.
+            unsafe { omacam_register_yuv() != 0 }
+        })
+    }
+    #[cfg(not(feature = "libyuv"))]
+    {
+        false
+    }
 }
 
 /// Start GStreamer (once per process).
@@ -352,6 +379,7 @@ struct Inner {
     pipeline: gst::Pipeline,
     src: gst_app::AppSrc,
     crop: gst::Element,
+    direct_crop: bool,
     flip: gst::Element,
     /// The queues straight before the muxer: their pads carry the offset
     /// that puts the first frame at zero.
@@ -375,10 +403,20 @@ impl Inner {
         if feed.applied != Some((input, crop)) {
             let (l, r, t, b) = crop;
             let padding = i.padded_width() - i.width;
-            self.crop.set_property("left", l as i32);
-            self.crop.set_property("right", (r + padding) as i32);
-            self.crop.set_property("top", t as i32);
-            self.crop.set_property("bottom", b as i32);
+            if self.direct_crop {
+                let edges = gst::Structure::builder("crop")
+                    .field("left", l)
+                    .field("right", r + padding)
+                    .field("top", t)
+                    .field("bottom", b)
+                    .build();
+                self.crop.set_property("crop", edges);
+            } else {
+                self.crop.set_property("left", l as i32);
+                self.crop.set_property("right", (r + padding) as i32);
+                self.crop.set_property("top", t as i32);
+                self.crop.set_property("bottom", b as i32);
+            }
             feed.applied = Some((input, crop));
         }
         if feed.flipped != i.flip {
@@ -448,17 +486,22 @@ impl Recorder {
                  ! queue name=aq {big} ! mux."
             ),
         };
+        let direct_crop = use_libyuv(c.codec);
+        let convert = if direct_crop {
+            "omacamyuv name=crop"
+        } else {
+            "videocrop name=crop ! videoconvertscale add-borders=false n-threads=4"
+        };
         // The camera's frames carry their own timestamps (set in push), so
-        // appsrc doesn't stamp them. Conversion and scaling run on four
-        // threads in one pass, and the encoder in its own thread behind a
+        // appsrc doesn't stamp them. Conversion and scaling run in a
+        // streaming thread, and the encoder in its own thread behind a
         // short queue that drops rather than blocks the camera. The flip
         // turns a lens mounted the other way up after scaling, where the
         // frame is smallest.
         let desc = format!(
             "appsrc name=src is-live=true format=time do-timestamp=false block=false \
              ! queue max-size-buffers=3 max-size-bytes=0 max-size-time=0 leaky=downstream \
-             ! videocrop name=crop \
-             ! videoconvertscale add-borders=false n-threads=4 \
+             ! {convert} \
              ! video/x-raw,format=I420,width={ow},height={oh},pixel-aspect-ratio=1/1 \
              ! videoflip name=flip video-direction=identity \
              ! queue max-size-buffers=3 max-size-bytes=0 max-size-time=0 leaky=downstream \
@@ -504,6 +547,7 @@ impl Recorder {
             pipeline,
             src,
             crop,
+            direct_crop,
             flip,
             video_out,
             audio_out,
@@ -1342,3 +1386,6 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
+
+#[cfg(all(test, feature = "libyuv"))]
+mod yuv_tests;
