@@ -209,6 +209,9 @@ struct App {
     fill_toggle: gtk::ToggleButton,
     has_fill: bool,
     filling: Cell<bool>,
+    /// The fill light stays on while this is held: from the shutter until
+    /// the still is captured or the capture ends another way.
+    fill_hold: RefCell<Option<crate::fill::Hold>>,
     setting_hdr: Cell<bool>,
     /// "Hold still" while a burst is taken, then "Merging" until it's saved.
     burst_chip: gtk::Box,
@@ -716,6 +719,7 @@ fn build(gtk_app: &adw::Application, cli: Cli) {
         fill_toggle,
         has_fill,
         filling: Cell::new(false),
+        fill_hold: RefCell::new(None),
         setting_hdr: Cell::new(false),
         burst_chip,
         burst_label,
@@ -1126,6 +1130,8 @@ impl App {
                 }
                 Output::Show(frame) => self.show(frame),
                 Output::Picture(p) => {
+                    // The still is in memory: the light has done its job.
+                    self.fill_hold.borrow_mut().take();
                     if self.settings.borrow().shutter_sound {
                         play_shutter_sound();
                     }
@@ -1142,7 +1148,22 @@ impl App {
                 Output::Error(msg) => self.error(&msg),
             }
         }
+        self.release_fill_when_idle();
         self.refresh();
+    }
+
+    /// Let the fill light go once no capture is running: it failed, was
+    /// aborted (a camera error, the window let the cameras go) or never
+    /// started.
+    fn release_fill_when_idle(&self) {
+        let capturing = self
+            .controller
+            .borrow()
+            .as_ref()
+            .is_some_and(|c| c.view().capturing);
+        if !capturing {
+            self.fill_hold.borrow_mut().take();
+        }
     }
 
     fn with_controller<R>(&self, f: impl FnOnce(&mut Controller) -> R) -> Option<R> {
@@ -2505,13 +2526,17 @@ impl App {
             self.filling.set(true);
             let weak = Rc::downgrade(self);
             glib::spawn_future_local(async move {
-                let ready = crate::fill::start().await;
+                // Dropped, and the light switched off, on every way out
+                // but the capture.
+                let hold = crate::fill::start().await;
                 if let Some(app) = weak.upgrade() {
                     app.filling.set(false);
-                    if ready && app.fill_target() == Some(role) {
-                        app.capture_now();
-                    } else {
-                        app.error("Light unavailable or camera changed. Photo canceled.");
+                    match hold {
+                        Some(hold) if app.fill_target() == Some(role) => {
+                            *app.fill_hold.borrow_mut() = Some(hold);
+                            app.capture_now();
+                        }
+                        _ => app.error("Light unavailable or camera changed. Photo canceled."),
                     }
                 }
             });
@@ -2524,6 +2549,8 @@ impl App {
         if let Some(out) = self.with_controller(|c| c.shutter(Instant::now())) {
             self.apply(out);
         }
+        // No controller, or the shutter was refused: nothing to light.
+        self.release_fill_when_idle();
     }
 
     /// A tap on the picture at (u, v): focus and meter there.
@@ -2777,6 +2804,7 @@ impl App {
     }
 
     fn shutdown(self: &Rc<Self>) {
+        self.fill_hold.borrow_mut().take();
         self.finish_recording(true);
         self.suspended.set(true);
         self.freeze_in_memory();

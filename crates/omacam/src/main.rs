@@ -291,5 +291,7 @@ fn main() -> gtk::glib::ExitCode {
             }
         };
     }
+    // A fill light a killed helper left on (Komodo).
+    fill::clear_stale();
     app::run(cli)
 }
