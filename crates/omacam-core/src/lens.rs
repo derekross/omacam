@@ -186,6 +186,9 @@ pub const CHEETAH: &str = include_str!("../../../data/cheetah.toml");
 /// The built-in table for the Pixel 9a.
 pub const TEGU: &str = include_str!("../../../data/tegu.toml");
 
+/// The built-in table for the Pixel 9 Pro XL.
+pub const KOMODO: &str = include_str!("../../../data/komodo.toml");
+
 /// Highest zoom when the table doesn't say.
 pub const DEFAULT_MAX_ZOOM: f64 = 8.0;
 /// ISO at gain 1 when the table doesn't say: phone sensors are about
@@ -253,10 +256,16 @@ impl TableSpec {
         TableSpec::parse(TEGU).expect("built-in lens table parses")
     }
 
+    pub fn komodo() -> TableSpec {
+        TableSpec::parse(KOMODO).expect("built-in lens table parses")
+    }
+
     /// The built-in table for the device whose device-tree `compatible`
     /// strings are given (the Pixel 7 Pro's when none matches).
     pub fn builtin(compatible: &[&str]) -> TableSpec {
-        if compatible.contains(&"google,zumapro-tegu") {
+        if compatible.contains(&"google,zumapro-komodo") {
+            TableSpec::komodo()
+        } else if compatible.contains(&"google,zumapro-tegu") {
             TableSpec::tegu()
         } else {
             TableSpec::cheetah()
@@ -463,6 +472,40 @@ mod tests {
         for role in [Role::Main, Role::Ultrawide, Role::Front] {
             assert!(t.by_role(role).is_some(), "{role:?}");
         }
+    }
+
+    #[test]
+    fn komodo_matches_rear_sensors_by_path_and_keeps_reported_rotation() {
+        let rear = |id: &str, rotation| CameraInfo {
+            id: id.into(),
+            location: Location::Back,
+            rotation,
+            autofocus: true,
+            ..CameraInfo::default()
+        };
+        let cams = [
+            rear("/base/soc/usi@108900c0/i2c@10890000/camera@1a", 270),
+            rear("/base/soc/usi@108c00c0/i2c@108c0000/camera@3d", 90),
+        ];
+        let spec = TableSpec::builtin(&["google,zumapro-komodo", "google,zumapro"]);
+        let t = spec.resolve(&cams);
+        assert_eq!(t.lenses().len(), 2);
+        let main = &t.lenses()[t.by_role(Role::Main).unwrap()];
+        let wide = &t.lenses()[t.by_role(Role::Ultrawide).unwrap()];
+        assert_eq!(main.id, cams[1].id);
+        assert_eq!(wide.id, cams[0].id);
+        assert_eq!((main.rotation, wide.rotation), (90, 270));
+        assert_eq!((main.zoom, wide.zoom), (1.0, 0.5));
+        assert_eq!(main.preview, Some(Size::new(2024, 1536)));
+        assert_eq!(main.still, Some(Size::new(4072, 3072)));
+        assert_eq!(wide.preview, Some(Size::new(2008, 1512)));
+        assert_eq!(wide.still, Some(Size::new(4024, 3024)));
+        assert!(!main.autofocus && !wide.autofocus);
+
+        let only_main = spec.resolve(&cams[1..]);
+        assert_eq!(only_main.lenses().len(), 1);
+        assert!(only_main.by_role(Role::Ultrawide).is_none());
+        assert!(spec.resolve(&[]).lenses().is_empty());
     }
 
     #[test]

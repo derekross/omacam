@@ -1,0 +1,34 @@
+# Lens table for the Google Pixel 9 Pro XL (komodo, zumapro) running
+# Omamobile, in the same format as data/cheetah.toml, which explains every
+# field. Chosen when the device tree says google,zumapro-komodo. Only the
+# main and ultrawide cameras are listed.
+#
+# zoom: nominal labels, not yet derived from fields of view.
+# preview/still: half-size sensor modes for preview and full resolution for
+#   photos. The processed streams on the tested libcamera build are eight
+#   pixels narrower than the raw modes.
+# rotation: left out, to use the camera stack's Rotation property.
+# f_number, focal_length_35mm, focal_length_mm: left out; the optics are not
+#   yet sourced.
+# autofocus: off until validated.
+
+device = "komodo"
+max_zoom = 8.0
+
+[[lens]]
+role = "main"
+name = "Main"
+id = "/base/soc/usi@108c00c0/i2c@108c0000/camera@3d"
+zoom = 1.0
+preview = [2024, 1536]
+still = [4072, 3072]
+autofocus = false
+
+[[lens]]
+role = "ultrawide"
+name = "Ultrawide"
+id = "/base/soc/usi@108900c0/i2c@10890000/camera@1a"
+zoom = 0.5
+preview = [2008, 1512]
+still = [4024, 3024]
+autofocus = false
