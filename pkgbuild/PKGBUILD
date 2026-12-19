@@ -4,7 +4,7 @@ pkgver=$(sed -n 's/^version = "\(.*\)"/\1/p' "$startdir/../Cargo.toml" | head -1
 pkgrel=1
 pkgdesc="Camera: a phone camera with lens switching by zoom, on libcamera"
 arch=('aarch64' 'x86_64')
-url="https://github.com/derekross/omacam"
+url="https://github.com/omamobile/omacam"
 license=('GPL-3.0-or-later' 'MIT')
 install='omacam.install'
 options=('!debug' '!lto' '!strip')

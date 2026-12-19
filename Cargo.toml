@@ -24,7 +24,7 @@ version = "0.3.3"
 edition = "2021"
 license = "GPL-3.0-or-later"
 rust-version = "1.87"
-repository = "https://github.com/derekross/omacam"
+repository = "https://github.com/omamobile/omacam"
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

@@ -12,7 +12,7 @@ camera of the phone, its modes and its controls. The window follows your
 Omarchy theme.
 
 The reference phone is the Google Pixel 7 Pro running
-[Omamobile](https://github.com/derekross/omamobile). On other
+[Omamobile](https://github.com/omamobile/omamobile). On other
 machines omacam uses the first back camera and the first front camera it
 finds.
 
