@@ -1,0 +1,3 @@
+# Changes to CI and to this file need the project owner's review, whoever
+# merges them (the branch rule "require code owner review").
+/.github/  @derekross
